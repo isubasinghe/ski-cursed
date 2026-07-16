@@ -2,10 +2,7 @@
 name = "skiiiiii"
 version = "0.1.0"
 edition = "2024"
+default-run = "skiiiiii"
 
 [dependencies]
-melior = { version = "0.27.0", optional = true }
-
-[features]
-default = []
-mlir = ["dep:melior"]
+wasmparser = { version = "0.243.0", default-features = false, features = ["std", "validate", "features"] }

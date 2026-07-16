@@ -1,68 +1,141 @@
 # skiiiiii
 
-An intentionally dumb LLVM IR to SKI calculus transpiler.
+`skiiiiii` translates WebAssembly into an applied lambda-calculus IR, optimizes
+that IR, bracket-abstracts it into call-by-value S/K/I, and executes the emitted
+Wasm-SKI graph. PureDOOM is the end-to-end workload.
 
-It has two frontends:
-
-- Default: a tiny hand-rolled parser for a subset of textual LLVM IR (`.ll`).
-- `mlir` feature: validates MLIR LLVM dialect with [`melior`](https://github.com/mlir-rs/melior), then emits the same SKI output.
-
-The `melior` path uses `melior = 0.27.0`, which requires LLVM/MLIR 22.x on the host.
-
-By default the transpiler is strict. Pure expression functions are lowered
-directly to SKI-style combinator terms. Stateful or control-flow-heavy functions
-are lowered to ordered CFG terms over runtime primitives such as `fn`, `block`,
-`inst`, `load`, `store`, `br`, `phi`, `switch`, and `ret`. Use
-`--pure-ski` to close every remaining primitive and constant by SKI abstraction,
-so each emitted right-hand side contains only `S`, `K`, `I`, and application.
-Use `--lossy` only when you want the older compact debug dump.
-
-## Usage
-
-```sh
-cargo run -- examples/add.ll
-cargo run -- --pure-ski examples/add.ll
-cargo run -- --mlir examples/add.mlir
-cargo run --features mlir -- --mlir examples/add.mlir
-clang-22 -S -emit-llvm -O1 examples/sum.c -o examples/sum.ll
-cargo run -- examples/sum.ll
-scripts/compile_puredoom_llvm.sh
-scripts/compile_puredoom_ski.sh
-```
-
-Raw LLVM IR example:
-
-```llvm
-define i32 @id(i32 %x) {
-  ret i32 %x
-}
-```
-
-Output:
+## Pipeline
 
 ```text
-@id = I
+PureDOOM C
+    ↓ clang wasm32
+puredoom.wasm
+    ↓ stack elaboration + structured-control lowering
+puredoom.lambda
+    ↓ lambda optimization + bracket abstraction
+puredoom.wasm.ski
+    ↓ graph reduction + Wasm machine primitives
+PureDOOM framebuffer
 ```
 
-The direct expression subset is deliberately tiny: arithmetic, bitwise ops,
-comparisons, calls, `getelementptr`, casts, `select`, constants, SSA references,
-and returns. Functions outside that subset are represented as explicit target CFG
-programs in the output term instead of being dropped.
+Wasm locals and the operand stack are eliminated statically. Blocks, loops,
+branches, calls, and returns lower to lambdas, continuations, recursive
+bindings, and the call-by-value Z combinator. They are not runtime primitives.
+The remaining `wasm.*` leaves are machine operations such as integer
+arithmetic, memory access, globals, and tables.
 
-`--pure-ski` emits closed combinator bodies. Tiny non-negative integer literals
-are kept as Church numerals for toy examples. Larger integer literals are
-specialized into a compact signed binary data encoding, so LLVM-scale constants
-grow with their bit length instead of their numeric value. Known pure atoms such
-as booleans, `+`, `*`, and `select` are expanded directly. Any remaining
-target-machine atoms are abstracted as parameters before SKI conversion. That
-makes the `.ski` body literal SKI, but executing a stateful program still
-requires definitions for memory, globals, branch semantics, and host IO.
+The PureDOOM build enables `-ftrivial-auto-var-init=zero`, so automatic C
+variables without explicit initializers have deterministic zero values. Wasm
+locals are independently initialized to their specification-defined zero
+values by stack elaboration.
 
-There is also one intentionally narrow control-flow recognizer: the canonical
-Clang `-O1` counted `i32` array sum loop is lowered to the opaque primitive
-`sum_i32` before SKI abstraction.
+## Build PureDOOM artifacts
 
-The PureDOOM pipeline emits a SKI/runtime-primitive term per function. It does
-not call out to LLVM at runtime; LLVM intrinsics are normalized into local
-`@intrinsic_*` symbols. Executing it still requires a runtime that implements
-the target machine primitives, memory, globals, branch semantics, and host IO.
+The scripts expect `clang-22` with the `wasm32-unknown-unknown` target.
+
+```sh
+# C → Wasm
+scripts/compile_puredoom_wasm.sh
+
+# Wasm → applied lambda calculus
+scripts/compile_puredoom_lambda.sh
+
+# Wasm → optimized call-by-value S/K/I
+scripts/compile_puredoom_wasm_ski.sh
+```
+
+The resulting files are:
+
+```text
+build/puredoom.wasm
+build/puredoom.lambda
+build/puredoom.wasm.ski
+```
+
+The translator can also be invoked directly. SKI is the default output:
+
+```sh
+cargo run --release -- build/puredoom.wasm > build/puredoom.wasm.ski
+cargo run --release -- --lambda build/puredoom.wasm > build/puredoom.lambda
+```
+
+## Execute Wasm-SKI
+
+Build the reducer:
+
+```sh
+cargo build --release --bin ski-run
+```
+
+Call an ordinary Wasm export:
+
+```sh
+target/release/ski-run \
+  build/puredoom.wasm.ski \
+  --call doom_toupper \
+  --args 97
+```
+
+Run PureDOOM with a live X11 framebuffer:
+
+```sh
+target/release/ski-run \
+  build/puredoom.wasm.ski \
+  --doom 1 \
+  --gui \
+  --gui-every 1000000
+```
+
+`PUREDOOM_WAD` overrides the default `PureDOOM/doom1.wad` path.
+
+## Profiling
+
+Profiling reports reduction throughput, graph size, C stack pointer, WAD I/O,
+framebuffer state, PureDOOM phase messages, hot function expansions, hot Wasm
+primitives, and reduction counts:
+
+```sh
+target/release/ski-run \
+  build/puredoom.wasm.ski \
+  --doom 1 \
+  --profile \
+  --profile-every 100000000 \
+  --max-steps 12000000000
+```
+
+For a cheap heartbeat without profiler counters, set `SKI_PROGRESS`:
+
+```sh
+SKI_PROGRESS=500000000 target/release/ski-run \
+  build/puredoom.wasm.ski --doom 1
+```
+
+## Gameplay sequences and GIFs
+
+Sequence rendering boots once, holds forward + turn-right + fire, consumes the
+startup wipe as an unrecorded pre-roll, and captures numbered PPM gameplay
+frames directly from `screens[0]`:
+
+```sh
+SKI_PROGRESS=500000000 target/release/ski-run \
+  build/puredoom.wasm.ski \
+  --doom 60 \
+  --render-seq build/puredoom-wasm-ski-gameplay-5s
+```
+
+Create a five-second, 12 fps GIF from 60 frames:
+
+```sh
+ffmpeg -y -framerate 12 \
+  -i build/puredoom-wasm-ski-gameplay-5s/frame_%04d.ppm \
+  -filter_complex \
+  '[0:v]split[a][b];[a]palettegen=max_colors=256[p];[b][p]paletteuse=dither=sierra2_4a' \
+  -loop 0 build/puredoom-wasm-ski-gameplay-5s.gif
+```
+
+## Verification
+
+```sh
+cargo test
+cargo build --release
+```

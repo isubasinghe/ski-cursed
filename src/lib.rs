@@ -1,11 +1,9 @@
-pub mod llvm_ir;
-pub mod ski;
+mod ski;
+pub mod wasm_lambda;
+pub mod wasm_ski_run;
 
-#[cfg(feature = "mlir")]
-pub mod melior_frontend;
-
-pub use llvm_ir::{
-    TranspileError, transpile_llvm_ir, transpile_llvm_ir_lossy, transpile_llvm_ir_pure_ski,
-    transpile_mlir_llvm_dialect, transpile_mlir_llvm_dialect_lossy,
-    transpile_mlir_llvm_dialect_pure_ski,
+pub use wasm_lambda::{
+    WasmLambdaError, WasmLambdaStats, transpile_wasm_to_lambda, transpile_wasm_to_ski,
+    write_wasm_lambda, write_wasm_ski,
 };
+pub use wasm_ski_run::{WasmSkiMachine, WasmSkiRunError, run_wasm_ski};
